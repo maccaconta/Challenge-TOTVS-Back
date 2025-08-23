@@ -1,0 +1,132 @@
+# backend/app/services/datasources.py
+import os, glob
+import polars as pl
+from ..config import settings
+from .parse_br import coerce_br_numbers, parse_dates_br
+
+# -------- util --------
+def _csv_path(name: str) -> str:
+    return os.path.join(settings.CSV_DIR, name)
+
+def _exists(path: str) -> bool:
+    try:
+        return os.path.exists(path) and os.path.getsize(path) > 0
+    except Exception:
+        return False
+
+def find_id_col(df: pl.DataFrame) -> str | None:
+    """
+    Detecta a melhor coluna de identificação de cliente e prioriza renomeá-la para 'cliente_id'.
+    """
+    candidates = [
+        "cliente_id", "id_cliente", "customer_id",
+        "D_CLIENTE", "DCLIENTE", "DCLIENTE_ID", "D_CLIENTES",
+        "id", "ID",
+    ]
+    cols = set(df.columns)
+    for c in candidates:
+        if c in cols:
+            return c
+    return None
+
+def ensure_cliente_id(df: pl.DataFrame) -> pl.DataFrame:
+    if "cliente_id" in df.columns:
+        return df
+    alt = find_id_col(df)
+    if alt and alt != "cliente_id":
+        return df.rename({alt: "cliente_id"})
+    # se não houver nenhuma, cria coluna nula para manter o esquema estável
+    return df.with_columns(pl.lit(None).alias("cliente_id"))
+
+def _coerce(df: pl.DataFrame) -> pl.DataFrame:
+    df = coerce_br_numbers(df)
+    df = parse_dates_br(df)
+    return df
+
+# -------- leitores base --------
+def read_csv_semicolon(filename: str) -> pl.DataFrame:
+    path = _csv_path(filename)
+    if not _exists(path):
+        return pl.DataFrame()
+    df = pl.read_csv(
+        path,
+        separator=";",
+        quote_char='"',
+        ignore_errors=True,
+        infer_schema_length=0,
+        null_values=["", "NA", "NaN", "null", "NULL"],
+        encoding="utf8",
+    )
+    return _coerce(df)
+
+def read_telemetria_csvs() -> pl.DataFrame:
+    pattern = _csv_path("telemetria_*.csv")
+    files = sorted(glob.glob(pattern))
+    if not files:
+        return pl.DataFrame()
+    scans = [
+        pl.scan_csv(
+            f,
+            separator=",",
+            quote_char='"',
+            ignore_errors=True,
+            infer_schema_length=0,
+            null_values=["", "NA", "NaN", "null", "NULL"],
+            encoding="utf8",
+        )
+        for f in files
+    ]
+    df = pl.concat(scans, how="vertical_relaxed").collect()
+    return _coerce(df)
+
+# -------- domínios (dimensões/fatos) --------
+def read_dados_clientes() -> pl.DataFrame:
+    df = read_csv_semicolon("dados_clientes.csv")
+    return ensure_cliente_id(df)
+
+def read_tickets() -> pl.DataFrame:
+    df = read_csv_semicolon("tickets.csv")
+    return ensure_cliente_id(df)
+
+def read_contratacoes_ultimos_12_meses() -> pl.DataFrame:
+    df = read_csv_semicolon("contratacoes_ultimos_12_meses.csv")
+    return ensure_cliente_id(df)
+
+def read_historico() -> pl.DataFrame:
+    df = read_csv_semicolon("historico.csv")
+    return ensure_cliente_id(df)
+
+def read_mrr() -> pl.DataFrame:
+    df = read_csv_semicolon("mrr.csv")
+    return ensure_cliente_id(df)
+
+def read_nps_relacional() -> pl.DataFrame:
+    df = read_csv_semicolon("nps_relacional.csv")
+    return ensure_cliente_id(df)
+
+def read_nps_transacionais() -> pl.DataFrame:
+    """
+    Lê todos os CSVs nps_transacional_*.csv e empilha.
+    """
+    pattern = _csv_path("nps_transacional_*.csv")
+    files = sorted(glob.glob(pattern))
+    if not files:
+        return pl.DataFrame()
+    dfs = []
+    for f in files:
+        df = pl.read_csv(
+            f,
+            separator=";",
+            quote_char='"',
+            ignore_errors=True,
+            infer_schema_length=0,
+            null_values=["", "NA", "NaN", "null", "NULL"],
+            encoding="utf8",
+        )
+        df = _coerce(df)
+        df = ensure_cliente_id(df)
+        # adiciona metadado do tipo (ex.: onboarding/suporte/produto)
+        tipo = os.path.basename(f).removeprefix("nps_transacional_").removesuffix(".csv")
+        df = df.with_columns(pl.lit(tipo).alias("nps_tipo"))
+        dfs.append(df)
+    return pl.concat(dfs, how="vertical_relaxed")

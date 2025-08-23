@@ -1,0 +1,154 @@
+# backend/app/services/etl.py
+import polars as pl
+from sqlalchemy import text
+from ..db import engine
+from .datasources import (
+    read_telemetria_csvs,
+    read_dados_clientes, read_tickets, read_contratacoes_ultimos_12_meses,
+    read_historico, read_mrr, read_nps_relacional, read_nps_transacionais,
+)
+
+# --- util: garante 'cliente_id' e tipos simples para to_sql ---
+def normalize_for_sql(df: pl.DataFrame) -> pl.DataFrame:
+    if df.is_empty():
+        return df
+    # garante coluna cliente_id
+    if "cliente_id" not in df.columns:
+        for alt in ("id_cliente", "customer_id", "D_CLIENTE", "DCLIENTE", "id", "ID"):
+            if alt in df.columns:
+                df = df.rename({alt: "cliente_id"})
+                break
+        if "cliente_id" not in df.columns:
+            df = df.with_columns(pl.lit(None).alias("cliente_id"))
+
+    # converte tipos não suportados para texto
+    casts = []
+    for c, dt in df.schema.items():
+        if dt not in (pl.Int8, pl.Int16, pl.Int32, pl.Int64,
+                      pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
+                      pl.Float32, pl.Float64, pl.Boolean,
+                      pl.Utf8, pl.Date, pl.Datetime):
+            casts.append(pl.col(c).cast(pl.Utf8).alias(c))
+    if casts:
+        df = df.with_columns(casts)
+    return df
+
+def to_sql(name: str, df: pl.DataFrame) -> int:
+    if df.is_empty():
+        return 0
+    df = normalize_for_sql(df)
+    with engine.begin() as conn:
+        df.to_pandas().to_sql(name, conn, if_exists="append", index=False)
+    return df.height
+
+# --- ingestões ---
+def ingest_telemetria_to_staging() -> int:
+    tele = read_telemetria_csvs()
+    if tele.is_empty():
+        return 0
+    # padronização adicional leve
+    ren = {}
+    if "id_cliente" in tele.columns and "cliente_id" not in tele.columns:
+        ren["id_cliente"] = "cliente_id"
+    if ren:
+        tele = tele.rename(ren)
+    return to_sql("stg_telemetria", tele)
+
+def write_staging(table: str, df: pl.DataFrame, replace: bool = False) -> int:
+    if df.is_empty():
+        return 0
+    df = normalize_for_sql(df)
+    with engine.begin() as conn:
+        if replace:
+            try:
+                conn.execute(text(f"TRUNCATE TABLE {table};"))
+            except Exception:
+                # se a tabela ainda não existir, ignoramos o truncate
+                pass
+        df.to_pandas().to_sql(table, conn, if_exists="append", index=False)
+    return df.height
+
+def ingest_csv_dimensional() -> dict:
+    out: dict[str, int] = {}
+    readers = {
+        "stg_dados_clientes": read_dados_clientes,
+        "stg_tickets": read_tickets,
+        "stg_contratacoes12m": read_contratacoes_ultimos_12_meses,
+        "stg_historico": read_historico,
+        "stg_mrr": read_mrr,
+        "stg_nps_relacional": read_nps_relacional,
+        "stg_nps_transacionais": read_nps_transacionais,
+    }
+    for table, reader in readers.items():
+        try:
+            df = reader()
+            out[table] = to_sql(table, df)
+        except Exception as e:
+            out[table] = -1  # indica erro naquele dataset
+            # opcional: logar e seguir
+            print(f"[WARN] Falha ao carregar {table}: {e}")
+    return out
+
+def build_analytics_views():
+    """
+    Apenas cria/atualiza uma MV simples (exemplo).
+    Depois você pode estender aqui para gerar as tabelas que o dashboard React consome:
+      - summary_risco
+      - trend_mensal
+      - mrr_waterfall
+      - renovacao_janela
+      - queue_priorizada
+      - clusters
+      - nps_por_risco
+    """
+    with engine.begin() as conn:
+        conn.execute(text("""
+        CREATE MATERIALIZED VIEW IF NOT EXISTS mv_dashboard AS
+        WITH base AS (
+          SELECT
+            COALESCE(cliente_id, cliente, customer_id) AS cliente_id,
+            date_trunc('day', COALESCE(dt, data, date))::date AS dt,
+            AVG(NULLIF(value, 0))::float AS kpi1
+          FROM stg_telemetria
+          GROUP BY 1,2
+        )
+        SELECT dt,
+               AVG(kpi1) AS metric1,
+               COUNT(*)  AS metric2
+        FROM base
+        GROUP BY 1
+        ORDER BY 1;
+        """))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS idx_mv_dashboard_dt ON mv_dashboard(dt);"))
+        conn.execute(text("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_dashboard;"))
+def load_telemetria(replace: bool = False) -> int:
+    df = read_telemetria_csvs()
+    return write_staging("stg_telemetria", df, replace)
+
+def load_dados_clientes(replace: bool = False) -> int:
+    df = read_dados_clientes()
+    return write_staging("stg_dados_clientes", df, replace)
+
+def load_tickets(replace: bool = False) -> int:
+    df = read_tickets()
+    return write_staging("stg_tickets", df, replace)
+
+def load_contratacoes12m(replace: bool = False) -> int:
+    df = read_contratacoes_ultimos_12_meses()
+    return write_staging("stg_contratacoes12m", df, replace)
+
+def load_historico(replace: bool = False) -> int:
+    df = read_historico()
+    return write_staging("stg_historico", df, replace)
+
+def load_mrr(replace: bool = False) -> int:
+    df = read_mrr()
+    return write_staging("stg_mrr", df, replace)
+
+def load_nps_relacional(replace: bool = False) -> int:
+    df = read_nps_relacional()
+    return write_staging("stg_nps_relacional", df, replace)
+
+def load_nps_transacionais(replace: bool = False) -> int:
+    df = read_nps_transacionais()
+    return write_staging("stg_nps_transacionais", df, replace)

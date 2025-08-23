@@ -1,0 +1,47 @@
+import polars as pl
+import re
+
+# regex: números com milhar opcional (.) e decimal (,)
+_BR_NUMBER = r"^\s*[-+]?\d{1,3}(\.\d{3})*(,\d+)?\s*$|^\s*[-+]?\d+,\d+\s*$"
+
+def is_br_number_series(s: pl.Series) -> bool:
+    if s.dtype != pl.Utf8:
+        return False
+    sample = s.head(200).fill_null("").cast(pl.Utf8)
+    return bool(sample.str.contains(_BR_NUMBER).mean() >= 0.8)  # heurística
+
+def to_float_br_expr(col: str) -> pl.Expr:
+    return (
+        pl.col(col)
+        .str.replace_all(r"\.", "")     # remove separador de milhar
+        .str.replace(",", ".")          # vírgula → ponto
+        .cast(pl.Float64, strict=False)
+    )
+
+def coerce_br_numbers(df: pl.DataFrame) -> pl.DataFrame:
+    out = df
+    for c, dt in zip(out.columns, out.dtypes):
+        if dt == pl.Utf8:
+            # se a maioria bate com padrão de número BR, converte
+            try:
+                if is_br_number_series(out.select(pl.col(c)).to_series()):
+                    out = out.with_columns(to_float_br_expr(c).alias(c))
+            except Exception:
+                pass
+    return out
+
+def parse_dates_br(
+    df: pl.DataFrame,
+    candidates: tuple[str, ...] = ("data", "date", "dt", "created_at", "updated_at"),
+) -> pl.DataFrame:
+    out = df
+    for col in candidates:
+        if col in out.columns and out.schema[col] == pl.Utf8:
+            # tenta dd/mm/aaaa, senão yyyy-mm-dd, sem erro duro
+            out = out.with_columns(
+                pl.coalesce(
+                    pl.col(col).str.strptime(pl.Date, fmt="%d/%m/%Y", strict=False),
+                    pl.col(col).str.strptime(pl.Date, fmt="%Y-%m-%d", strict=False),
+                ).alias(col)
+            )
+    return out
