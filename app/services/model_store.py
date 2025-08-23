@@ -1,17 +1,20 @@
-# backend/app/services/model_store.py
-from pathlib import Path
-import joblib
+# app/services/model_store.py
+from __future__ import annotations
+import os, joblib
 from ..config import settings
 
-def model_path(name: str) -> Path:
-    Path(settings.MODEL_DIR).mkdir(parents=True, exist_ok=True)
-    return Path(settings.MODEL_DIR) / f"{name}.joblib"
+def _path(name: str) -> str:
+    base = getattr(settings, "MODEL_DIR", "models")
+    os.makedirs(base, exist_ok=True)
+    return os.path.join(base, name)
 
-def save_model(model, name: str):
-    p = model_path(name)
-    joblib.dump(model, p)
-    return str(p)
+def save_model(obj, name: str) -> str:
+    p = _path(name)
+    joblib.dump(obj, p)
+    return p
 
 def load_model(name: str):
-    p = model_path(name)
+    p = _path(name)
+    if not os.path.exists(p):
+        raise FileNotFoundError(p)
     return joblib.load(p)
