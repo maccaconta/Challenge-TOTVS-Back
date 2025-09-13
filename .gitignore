@@ -1,0 +1,59 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+.eggs/
+dist/
+build/
+pip-wheel-metadata/
+*.manifest
+*.spec
+
+# --- Ambientes virtuais ---
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# --- Logs e temporários ---
+*.log
+*.pot
+*.pyc
+*.pkl
+*.sqlite3
+*.db
+*.csv
+*.tmp
+
+# --- PyCharm / JetBrains ---
+.idea/
+*.iml
+
+# --- Jupyter / IPython ---
+.ipynb_checkpoints
+*.ipynb~
+
+# --- Sistema operacional ---
+.DS_Store
+Thumbs.db
+
+# --- Testes ---
+.coverage
+htmlcov/
+.tox/
+.nox/
+pytest_cache/
+.pytest_cache/
+.cache/
+
+# --- Configurações adicionais ---
+# Arquivos locais, chaves, segredos
+*.env.local
+*.secret
