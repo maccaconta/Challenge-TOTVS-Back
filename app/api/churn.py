@@ -93,6 +93,9 @@ def waterfall():
     MRR Waterfall
     Tabela: analytics.mrr_waterfall (ordem, etapa, valor)
     """
+
+    print(f"--------- Inicio api waterfall ")
+
     limit, offset = get_pagination_params()
     sql = """
       SELECT
@@ -103,6 +106,10 @@ def waterfall():
       ORDER BY ordem NULLS LAST, etapa
       LIMIT %s OFFSET %s
     """
+
+    print(f"********* Fim api waterfall ")
+
+
     return jsonify(q(sql, params=(limit, offset))), 200
 
 @bp.get("/trend")
@@ -114,6 +121,11 @@ def trend():
     Mapeia para o formato esperado pelo front:
       mes (string), churnRate, revChurn, grr, nrr
     """
+
+    print(f"--------- Inicio api trend ")
+
+
+
     limit, offset = get_pagination_params()
     sql = """
       SELECT
@@ -130,6 +142,9 @@ def trend():
     if not df.empty:
         # XAxis do Recharts está como string; vamos formatar como YYYY-MM
         df["mes"] = pd.to_datetime(df["mes"]).dt.strftime("%Y-%m")
+
+    print("************ Fim Api trend")
+
     return jsonify(to_json_records(df)), 200
 
 @bp.get("/summary")
@@ -141,6 +156,10 @@ def summary():
       [{ cat, baixo, medio, alto, mrr_baixo, mrr_medio, mrr_alto }, ...]
     Usa: analytics.features_churn + analytics.risk_scores
     """
+
+    print(f"--------- Inicio api summary ")
+
+
     dim = (request.args.get("dim") or "").strip().lower()
     # validação forte do nome da coluna a ser injetado
     dim_map = {
@@ -180,6 +199,9 @@ def summary():
       ORDER BY cat
       LIMIT %s OFFSET %s
     """
+
+    print(f"******* Fim api summary: Limite {limit} Offset {offset} ")
+
     return jsonify(q(sql, params=(limit, offset))), 200
 
 @bp.get("/queue")
@@ -193,6 +215,8 @@ def queue():
       id, cliente, mrr, risco, cluster, renovacao, uso30, tickets30, nps,
       playbook, dono, segmento, uf, faixa
     """
+    print(f"--------- Inicio  Store Procedure QUEUE")
+
     limit, offset = get_pagination_params()
     risco_min = _to_num(request.args.get("risco_min", 0), 0, 0, 100)
     risco_max = _to_num(request.args.get("risco_max", 100), 100, 0, 100)
@@ -250,9 +274,7 @@ def queue():
     items_py = _rows_to_builtin(items)  # <- lista de dicts 100% serializável
     total_py = int(total) if not isinstance(total, int) else total
 
-    return jsonify({"items": items_py, "total": total_py})
-
-
+    print(f"--------- Fim Store Procedure QUEUE Linha Total {total}")
 
     return jsonify({"items": items, "total": total}), 200
 
@@ -263,6 +285,9 @@ def nps_risco():
     NPS por risco — analytics.nps_por_risco
     Mapeia para: [{ risco, nps }]
     """
+
+    print(f"--------- Inicio api nps_risco ")
+
     limit, offset = get_pagination_params()
     sql = """
       SELECT
@@ -272,6 +297,9 @@ def nps_risco():
       ORDER BY risco_ord
       LIMIT %s OFFSET %s
     """
+
+    print(f"--------- Fim api nps_risco ")
+
     return jsonify(q(sql, params=(limit, offset))), 200
 
 @bp.get("/renovacao")
@@ -281,6 +309,8 @@ def renovacao():
     Janela de renovação — analytics.renovacao_janela
     Mapeia para: [{ janela, mrr, clientes }]
     """
+
+    print(f"--------- Inicio API  renovacao ")
     limit, offset = get_pagination_params()
     sql = """
       SELECT
@@ -295,4 +325,8 @@ def renovacao():
       END
       LIMIT %s OFFSET %s
     """
+
+    print(f"--------- Fim Api renovacao ")
+
+
     return jsonify(q(sql, params=(limit, offset))), 200
